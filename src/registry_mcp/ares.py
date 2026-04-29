@@ -295,24 +295,62 @@ def extract_persons_vr(s: dict) -> list[dict]:
                 "nazev_firmy": nazev_firmy,
             })
 
+    seen_fo: set[str] = set()
+    seen_po: set[str] = set()
+
+    def _add_dedup(clen: dict, role: str) -> None:
+        if not _is_active(clen):
+            return
+        fo = clen.get("fyzickaOsoba")
+        po = clen.get("pravnickaOsoba")
+        if fo:
+            key = f"{fo.get('jmeno','')}|{fo.get('prijmeni','')}|{fo.get('datumNarozeni','')}"
+            if key in seen_fo:
+                return
+            seen_fo.add(key)
+            persons.append({
+                "typ": "FO",
+                "jmeno": fo.get("jmeno", ""),
+                "prijmeni": fo.get("prijmeni", ""),
+                "datumNarozeni": fo.get("datumNarozeni", ""),
+                "role": role,
+                "ico_firmy": ico_firmy,
+                "nazev_firmy": nazev_firmy,
+            })
+        elif po:
+            ico_po = str(po.get("ico", ""))
+            key = ico_po or po.get("obchodniJmeno", "")
+            if key and key in seen_po:
+                return
+            if key:
+                seen_po.add(key)
+            persons.append({
+                "typ": "PO",
+                "nazev": po.get("obchodniJmeno", "-"),
+                "ico": ico_po,
+                "role": role,
+                "ico_firmy": ico_firmy,
+                "nazev_firmy": nazev_firmy,
+            })
+
     for organ in zaznam.get("statutarniOrgany", []):
         role = organ.get("nazevOrganu") or organ.get("typOrganu", "statutární orgán")
         for clen in organ.get("clenoveOrganu", []):
-            _add_clen(clen, role)
+            _add_dedup(clen, role)
 
     for organ in zaznam.get("ostatniOrgany", []):
         role = organ.get("nazevOrganu") or organ.get("typOrganu", "orgán")
         for clen in organ.get("clenoveOrganu", []):
-            _add_clen(clen, role)
+            _add_dedup(clen, role)
 
     for sp_group in zaznam.get("spolecnici", []):
         for sp in sp_group.get("spolecnik", []):
             if _is_active(sp):
-                _add_clen(sp.get("osoba", {}), "společník")
+                _add_dedup(sp.get("osoba", {}), "společník")
 
     for ak_group in zaznam.get("akcionari", []):
         if _is_active(ak_group):
             for clen in ak_group.get("clenoveOrganu", []):
-                _add_clen(clen, "akcionář")
+                _add_dedup(clen, "akcionář")
 
     return persons
