@@ -226,8 +226,8 @@ def format_subject_vr(s: dict) -> str:
     for sp_group in zaznam.get("spolecnici", []):
         lines.append("\nSPOLEČNÍCI:")
         for sp in sp_group.get("spolecnik", []):
-            if not _is_active(sp):
-                continue
+            zaniklý = not _is_active(sp)
+            prefix = "  [zaniklé] " if zaniklý else "  "
             osoba = sp.get("osoba", {})
             fo = osoba.get("fyzickaOsoba")
             po = osoba.get("pravnickaOsoba")
@@ -240,27 +240,30 @@ def format_subject_vr(s: dict) -> str:
                 if vklad:
                     podil_str = f" | vklad: {vklad} Kč, podíl: {vel}%"
             if fo:
-                lines.append(f"  {_person_name(fo)}{podil_str}")
+                lines.append(f"{prefix}{_person_name(fo)}{podil_str}")
             elif po:
-                lines.append(f"  {po.get('obchodniJmeno', '-')} (IČO: {po.get('ico', '-')}){podil_str}")
+                lines.append(f"{prefix}{po.get('obchodniJmeno', '-')} (IČO: {po.get('ico', '-')}){podil_str}")
 
-    # Akcionáři (aktivní)
+    # Akcionáři
     for ak_group in zaznam.get("akcionari", []):
-        if not _is_active(ak_group):
-            continue
         nazev_organu = ak_group.get("nazevOrganu", "Akcionáři")
         lines.append(f"\n{nazev_organu.upper()}:")
         for clen in ak_group.get("clenoveOrganu", []):
-            if _is_active(clen):
-                line = _format_clen(clen)
-                if line:
-                    lines.append(line)
+            line = _format_clen(clen)
+            if line:
+                prefix = "  " if _is_active(clen) else "  [zaniklé] "
+                lines.append(prefix.rstrip() + line.lstrip())
 
     return "\n".join(lines)
 
 
-def extract_persons_vr(s: dict) -> list[dict]:
-    """Vrátí seznam osob z VR záznamu pro další analýzu."""
+def extract_persons_vr(s: dict, jen_aktivni: bool = True) -> list[dict]:
+    """
+    Vrátí seznam osob z VR záznamu pro další analýzu.
+
+    jen_aktivni=True  → pouze záznamy bez datumVymazu (výchozí)
+    jen_aktivni=False → i historické záznamy (zaniklí jednatele, bývalí společníci…)
+    """
     persons: list[dict] = []
     zaznamy = s.get("zaznamy", [])
     if not zaznamy:
@@ -270,37 +273,13 @@ def extract_persons_vr(s: dict) -> list[dict]:
     ico_firmy = s.get("icoId", "")
     nazev_firmy = _nazev_str(zaznam)
 
-    def _add_clen(clen: dict, role: str) -> None:
-        if not _is_active(clen):
-            return
-        fo = clen.get("fyzickaOsoba")
-        po = clen.get("pravnickaOsoba")
-        if fo:
-            persons.append({
-                "typ": "FO",
-                "jmeno": fo.get("jmeno", ""),
-                "prijmeni": fo.get("prijmeni", ""),
-                "datumNarozeni": fo.get("datumNarozeni", ""),
-                "role": role,
-                "ico_firmy": ico_firmy,
-                "nazev_firmy": nazev_firmy,
-            })
-        elif po:
-            persons.append({
-                "typ": "PO",
-                "nazev": po.get("obchodniJmeno", "-"),
-                "ico": str(po.get("ico", "")),
-                "role": role,
-                "ico_firmy": ico_firmy,
-                "nazev_firmy": nazev_firmy,
-            })
-
     seen_fo: set[str] = set()
     seen_po: set[str] = set()
 
     def _add_dedup(clen: dict, role: str) -> None:
-        if not _is_active(clen):
+        if jen_aktivni and not _is_active(clen):
             return
+        aktivni = _is_active(clen)
         fo = clen.get("fyzickaOsoba")
         po = clen.get("pravnickaOsoba")
         if fo:
@@ -314,6 +293,7 @@ def extract_persons_vr(s: dict) -> list[dict]:
                 "prijmeni": fo.get("prijmeni", ""),
                 "datumNarozeni": fo.get("datumNarozeni", ""),
                 "role": role,
+                "aktivni": aktivni,
                 "ico_firmy": ico_firmy,
                 "nazev_firmy": nazev_firmy,
             })
@@ -329,6 +309,7 @@ def extract_persons_vr(s: dict) -> list[dict]:
                 "nazev": po.get("obchodniJmeno", "-"),
                 "ico": ico_po,
                 "role": role,
+                "aktivni": aktivni,
                 "ico_firmy": ico_firmy,
                 "nazev_firmy": nazev_firmy,
             })
@@ -345,11 +326,11 @@ def extract_persons_vr(s: dict) -> list[dict]:
 
     for sp_group in zaznam.get("spolecnici", []):
         for sp in sp_group.get("spolecnik", []):
-            if _is_active(sp):
+            if not jen_aktivni or _is_active(sp):
                 _add_dedup(sp.get("osoba", {}), "společník")
 
     for ak_group in zaznam.get("akcionari", []):
-        if _is_active(ak_group):
+        if not jen_aktivni or _is_active(ak_group):
             for clen in ak_group.get("clenoveOrganu", []):
                 _add_dedup(clen, "akcionář")
 

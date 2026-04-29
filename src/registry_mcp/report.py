@@ -91,28 +91,30 @@ def generate_network_report(
         lines += [
             "## Fyzické osoby v angažmá",
             "",
-            "| Jméno | Datum nar. | Role |",
-            "|-------|-----------|------|",
+            "| Jméno | Datum nar. | Role | Stav |",
+            "|-------|-----------|------|------|",
         ]
         for p in fo_persons:
             jmeno = f"{p.get('jmeno', '')} {p.get('prijmeni', '')}".strip()
             narozeni = p.get("datumNarozeni", "-")
             role = p.get("role", "-")
-            lines.append(f"| {jmeno} | {narozeni} | {role} |")
+            stav = "aktivní" if p.get("aktivni", True) else "zaniklé"
+            lines.append(f"| {jmeno} | {narozeni} | {role} | {stav} |")
         lines.append("")
 
     if po_persons:
         lines += [
             "## Právnické osoby v angažmá",
             "",
-            "| Název | IČO | Role |",
-            "|-------|-----|------|",
+            "| Název | IČO | Role | Stav |",
+            "|-------|-----|------|------|",
         ]
         for p in po_persons:
             nazev = p.get("nazev", "-")
             ico = p.get("ico", "-")
             role = p.get("role", "-")
-            lines.append(f"| {nazev} | `{ico}` | {role} |")
+            stav = "aktivní" if p.get("aktivni", True) else "zaniklé"
+            lines.append(f"| {nazev} | `{ico}` | {role} | {stav} |")
         lines.append("")
 
     # ── Další firmy nalezených osob ──────────────────────────────────────────
@@ -159,6 +161,7 @@ def generate_network_report(
     for p in fo_persons:
         jmeno = f"{p.get('jmeno', '')} {p.get('prijmeni', '')}".strip()
         narozeni = p.get("datumNarozeni", "")
+        aktivni = p.get("aktivni", True)
         key = f"{jmeno}|{narozeni}"
         if key not in person_nodes:
             node_id = _safe_id(f"P_{jmeno}")
@@ -166,22 +169,37 @@ def generate_network_report(
             label = _truncate(jmeno)
             if narozeni:
                 label += f"<br/>nar. {narozeni}"
+            if not aktivni:
+                label += "<br/>(zaniklé)"
             lines.append(f'    {node_id}(("{label}"))')
-            lines.append(f'    style {node_id} fill:#e8a020,color:#000,stroke:#b87000')
+            if aktivni:
+                lines.append(f'    style {node_id} fill:#e8a020,color:#000,stroke:#b87000')
+            else:
+                lines.append(f'    style {node_id} fill:#c0c0c0,color:#555,stroke:#909090,stroke-dasharray:4')
         role = p.get("role", "")
-        lines.append(f'    {root_node} -->|"{_truncate(role, 25)}"| {person_nodes[key]}')
+        edge = f'    {root_node} -->|"{_truncate(role, 25)}"| {person_nodes[key]}'
+        if not aktivni:
+            edge = f'    {root_node} -.->|"{_truncate(role, 25)}"| {person_nodes[key]}'
+        lines.append(edge)
 
     for p in po_persons:
         ico_po = p.get("ico", "")
         nazev_po = p.get("nazev", "-")
+        aktivni = p.get("aktivni", True)
         if ico_po and ico_po not in company_nodes:
             node_id = _safe_id(f"PO_{ico_po}")
             company_nodes[ico_po] = node_id
             lines.append(f'    {node_id}["{_truncate(nazev_po)}<br/>IČO: {ico_po}"]')
-            lines.append(f'    style {node_id} fill:#5a9a2e,color:#fff,stroke:#3a6a10')
+            if aktivni:
+                lines.append(f'    style {node_id} fill:#5a9a2e,color:#fff,stroke:#3a6a10')
+            else:
+                lines.append(f'    style {node_id} fill:#a0c090,color:#333,stroke:#608050,stroke-dasharray:4')
         if ico_po in company_nodes:
             role = p.get("role", "")
-            lines.append(f'    {root_node} -->|"{_truncate(role, 25)}"| {company_nodes[ico_po]}')
+            edge = f'    {root_node} -->|"{_truncate(role, 25)}"| {company_nodes[ico_po]}'
+            if not aktivni:
+                edge = f'    {root_node} -.->|"{_truncate(role, 25)}"| {company_nodes[ico_po]}'
+            lines.append(edge)
 
     # Vazby osoba → další firmy
     for key, companies in person_companies.items():

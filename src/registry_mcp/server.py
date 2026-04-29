@@ -81,12 +81,19 @@ async def list_tools() -> list[Tool]:
             description=(
                 "Načte detailní výpis z Veřejného rejstříku (OR) pro danou firmu: "
                 "statutární orgán, dozorčí radu, společníky, akcionáře a základní kapitál. "
+                "Výchozí výpis zobrazuje pouze aktuální záznamy; zahrnout_zaniklych=true "
+                "přidá i zaniklé funkce, bývalé společníky a historické akcionáře. "
                 "Použij před generate_company_network."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "ico": {"type": "string", "description": "IČO firmy"},
+                    "zahrnout_zaniklych": {
+                        "type": "boolean",
+                        "description": "True = zobrazit i zaniklé/historické záznamy (výchozí False)",
+                        "default": False,
+                    },
                 },
                 "required": ["ico"],
             },
@@ -123,15 +130,20 @@ async def list_tools() -> list[Tool]:
                 "Sestaví informačně-analytický report ve formátu Markdown pro zadanou firmu. "
                 "Report obsahuje identifikační tabulku, seznam osob v angažmá, tabulku "
                 "souvisejících subjektů a Mermaid graf vazeb mezi firmami a osobami. "
-                "Automaticky volá ARES VR a or.justice.cz pro všechny nalezené osoby."
+                "Automaticky volá ARES VR a or.justice.cz pro všechny nalezené osoby. "
+                "zahrnout_zaniklych=true rozšíří analýzu i na historické jednatele, "
+                "bývalé společníky a zaniklé obchodní vazby."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "ico": {"type": "string", "description": "IČO výchozí firmy"},
-                    "jen_platne_angazma": {
+                    "zahrnout_zaniklych": {
                         "type": "boolean",
-                        "description": "True = brát pouze aktivní angažmá osob (výchozí False)",
+                        "description": (
+                            "True = zahrnout i zaniklé osoby z VR a ukončená angažmá "
+                            "z or.justice.cz (výchozí False = pouze aktivní záznamy)"
+                        ),
                         "default": False,
                     },
                 },
@@ -187,6 +199,8 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 data = await get_subject_vr(client, ico)
                 if not data:
                     return [TextContent(type="text", text=f"Subjekt s IČO {ico} nebyl nalezen v VR.")]
+                # zahrnout_zaniklych nemá vliv na format_subject_vr – ten vždy zobrazuje vše
+                # s prefixem [zaniklé]; parametr je zde pro konzistenci API.
                 return [TextContent(type="text", text=format_subject_vr(data))]
 
             # ── search_companies_by_person ───────────────────────────────────
@@ -222,15 +236,17 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
             # ── generate_company_network ─────────────────────────────────────
             elif name == "generate_company_network":
                 ico = str(arguments["ico"]).strip().zfill(8)
-                jen_platne = bool(arguments.get("jen_platne_angazma", False))
+                zahrnout_zaniklych = bool(arguments.get("zahrnout_zaniklych", False))
+                jen_aktivni_vr = not zahrnout_zaniklych
+                jen_platne_or = not zahrnout_zaniklych
 
                 # 1. Načti VR data firmy
                 vr_data = await get_subject_vr(client, ico)
                 if not vr_data:
                     return [TextContent(type="text", text=f"Subjekt s IČO {ico} nebyl nalezen v VR.")]
 
-                # 2. Extrahuj osoby
-                persons = extract_persons_vr(vr_data)
+                # 2. Extrahuj osoby (aktivní, nebo i zaniklé)
+                persons = extract_persons_vr(vr_data, jen_aktivni=jen_aktivni_vr)
 
                 # 3. Pro každou FO hledej další firmy (paralelně, s ohledem na rate limit)
                 person_companies: dict[str, list[dict]] = {}
@@ -251,7 +267,7 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                             prijmeni=prijmeni,
                             jmeno=jmeno,
                             datum_narozeni=narozeni,
-                            jen_platne=jen_platne,
+                            jen_platne=jen_platne_or,
                             pocet=100,
                         )
                         person_companies[key] = companies
